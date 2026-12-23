@@ -27,6 +27,23 @@ class UnlockActivity : Activity() {
         requestUnlock()
     }
 
+    // The dismiss callback can be lost when Keyguard is already going away, e.g. on
+    // a swipe after folding. onResume may run before Keyguard reports unlocked, but
+    // this window only gets focus or input once Keyguard no longer covers it.
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) closeIfUnlocked()
+    }
+
+    override fun onUserInteraction() {
+        super.onUserInteraction()
+        closeIfUnlocked()
+    }
+
+    private fun closeIfUnlocked() {
+        if (!getSystemService(KeyguardManager::class.java).isKeyguardLocked) close()
+    }
+
     private fun requestUnlock() {
         if (requested || completed) return
         requested = true

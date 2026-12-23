@@ -23,6 +23,7 @@ class RegressionInstrumentation : Instrumentation() {
     private var liveSnapshotOnly = false
     private var customSettingsOnly = false
     private var wakeTestWindow = false
+    private var loseUnlockCallback = false
     private var hostProbeOnly = false
     private var hostProbeKind = "layout"
 
@@ -42,6 +43,9 @@ class RegressionInstrumentation : Instrumentation() {
             activity.setShowWhenLocked(true)
             activity.setTurnScreenOn(true)
             activity.window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+        if (loseUnlockCallback && activity is UnlockActivity) {
+            UnlockActivity::class.java.getDeclaredField("requested").apply { isAccessible = true }.set(activity, true)
         }
         super.callActivityOnCreate(activity, state)
     }
@@ -142,6 +146,7 @@ class RegressionInstrumentation : Instrumentation() {
                 try { checkCoreRegression() } catch (e: Throwable) { failure = e }
             }
             failure?.let { throw it }
+            checkLostUnlockCallback()
             val activity = startActivitySync(Intent(targetContext, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             waitForIdleSync()
             onMain { checkPreviewUpdates(activity) }
@@ -327,6 +332,27 @@ class RegressionInstrumentation : Instrumentation() {
             "Repeated taps must reuse the pending unlock instead of creating competing requests"
         }
         check(info.flags and android.content.pm.ActivityInfo.FLAG_EXCLUDE_FROM_RECENTS != 0)
+    }
+
+    /** A pending request whose callback never arrives must not leave a window that blocks touches. */
+    private fun checkLostUnlockCallback() {
+        check(!targetContext.getSystemService(android.app.KeyguardManager::class.java).isKeyguardLocked) {
+            "Unlock the screen before running the regression suite"
+        }
+        loseUnlockCallback = true
+        try {
+            val activity = startActivitySync(Intent(targetContext, UnlockActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            for (attempt in 0 until 40) {
+                if (activity.isDestroyed) break
+                Thread.sleep(50)
+            }
+            val closed = activity.isDestroyed
+            if (!closed) onMain { activity.finishAndRemoveTask() }
+            check(closed) { "Unlock window stayed open on an unlocked screen" }
+        } finally {
+            loseUnlockCallback = false
+        }
     }
 
     private fun checkWidgetEditorInteraction() {
